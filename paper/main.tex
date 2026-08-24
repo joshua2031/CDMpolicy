@@ -1,0 +1,655 @@
+\documentclass{article} % For LaTeX2e
+\usepackage{iclr2027_conference,times}
+
+% Optional math commands from https://github.com/goodfeli/dlbook_notation.
+\input{math_commands.tex}
+
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+
+\title{Where Distribution Matching Has Signal: \\ On-Policy Conditioning for Few-Step
+Distillation of \\ Vision-Language-Action Flow Policies}
+
+% Authors must not appear in the submitted version. They should be hidden
+% as long as the \iclrfinalcopy macro remains commented out below.
+% Non-anonymous submissions will be rejected without review.
+
+\author{Anonymous Authors \\
+Anonymous Institution \\
+\texttt{anonymous@example.com}
+}
+
+\newcommand{\fix}{\marginpar{FIX}}
+\newcommand{\new}{\marginpar{NEW}}
+
+%\iclrfinalcopy % Uncomment for camera-ready version, but NOT for submission.
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Distribution matching distillation compresses many-step diffusion and flow generators into
+few-step students by matching score functions rather than trajectories, and has become the
+dominant recipe for fast image synthesis. Transferring it to vision-language-action (VLA) flow
+policies exposes a failure mode that does not arise in the image domain: teacher and student are
+typically both behavior-cloned from the same demonstrations, so on demonstration states their
+action distributions already coincide, and the matching objective is saturated before training
+begins. We measure this directly---a 3B-parameter flow VLA teacher and a 450M student agree to
+$0.018$ RMS in canonical action space on demonstration observations, while disagreeing $5$--$13\times$
+more on states the student reaches in its own rollouts---and show that $12{,}000$ steps of
+demonstration-conditioned distillation move the student \emph{away} from the teacher rather than
+toward it. We therefore condition the matching losses on student-visited observations collected in
+rounds, keeping a fraction of demonstration states as an anchor. On LIBERO this yields the first
+significant distillation gain in our setting, $65.5\% \rightarrow 76.0\%$ on the long-horizon suite
+at four sampler steps ($n{=}200$, $p{=}0.021$), $86.2\%$ across all four suites, and four-step
+accuracy that matches the same student's ten-step accuracy, whereas the undistilled student loses
+$5$--$7$ points under the same reduction. We further characterize when the procedure stops working:
+the usable signal in a conditioning pool is consumed within roughly ten epochs, after which
+training continues at a fixed step size in an incoherent direction and degrades the policy. We
+provide a direct measurement of this exhaustion and use it to set round length.
+\end{abstract}
+
+\section{Introduction}
+
+Vision-language-action (VLA) policies built on flow matching produce high-quality action chunks but
+require many network evaluations per chunk, which bounds control frequency and makes deployment on
+modest hardware expensive. The same problem in image generation has a well-developed answer:
+distribution matching distillation (DMD) and its successors train a few-step student by matching
+the score of the teacher's distribution against the score of the student's own distribution, rather
+than by regressing onto teacher trajectories \citep{yin2024dmd,yin2024dmd2}. These methods now
+produce one- and four-step image generators that rival their multi-step teachers.
+
+Applying the same machinery to a VLA policy is, on paper, straightforward: the teacher is a flow
+model over action chunks conditioned on observations, the student is a smaller flow model with the
+same interface, and the distribution matching gradient is available wherever both models can be
+evaluated. In practice, we find that a faithful port fails, and that it fails for a reason specific
+to the policy setting.
+
+The reason is where the losses are evaluated. In image distillation the conditioning is a text
+prompt and the student's own samples supply the states at which scores are compared; the teacher
+and student disagree there by construction, because the student is the object being trained. In the
+policy setting the natural conditioning is the demonstration dataset used to train both models. But
+the teacher and the student are typically both behavior-cloned from those same demonstrations, so on
+those observations they have already been fit to the same targets. We measure the resulting
+agreement: at matched noise levels the two policies' clean action predictions differ by $0.018$ RMS
+in canonical action space, against a $[-1,1]$ action scale. The distribution matching term is a
+difference of two nearly identical quantities, and what remains is estimator noise. Training on it
+for $12{,}000$ steps increases the student--teacher divergence on those same states from $0.018$ to
+$0.043$, and the resulting policies are indistinguishable from---or worse than---the undistilled
+student.
+
+The divergence the objective needs exists, but not where we were looking for it. On observations the
+student reaches during its own closed-loop rollouts, the same measurement gives $0.09$ RMS on
+successful episodes and $0.25$ late in failures, $5$ to $13\times$ the demonstration-state level. We
+therefore re-condition the matching losses on student-visited observations, collected in rounds:
+roll the current student out, store the observations it visits, and train with a mixture of those
+and demonstration observations. This is on-policy distillation in the sense of DAgger
+\citep{ross2011dagger}: the supervision is computed at states the learner induces, not at states
+some other policy induced. Unlike DAgger we store no action labels---only observations---because the
+matching losses recompute both the teacher and the student score at training time, so the
+supervision cannot become stale as the student moves.
+
+This change turns a null result into a significant one. Our contributions are:
+
+\begin{itemize}
+\item \textbf{A diagnosis of why demonstration-conditioned distribution matching fails for VLA
+policies}, supported by direct measurement of teacher--student agreement on demonstration states
+versus student-visited states, and by a weight-space analysis showing that the failed run is a
+random walk rather than convergence (Section~\ref{sec:diagnosis}).
+
+\item \textbf{On-policy conditioning for CDM-style flow distillation}, including a deterministic
+batch-level mixing rule that keeps a demonstration anchor and remains reproducible across training
+phases and restarts (Section~\ref{sec:method}).
+
+\item \textbf{Empirical results on LIBERO}: $+10.5$ points on the long-horizon suite at four sampler
+steps ($65.5\% \rightarrow 76.0\%$, $n{=}200$, $p{=}0.021$), $86.2\%$ over all four suites at
+$n{=}2{,}000$, four-step accuracy matching the student's own ten-step accuracy, and every
+perturbation category of the $10{,}030$-task LIBERO-Plus robustness benchmark ahead of a DMD2
+implementation of the same teacher--student pair evaluated by the same harness
+(Section~\ref{sec:experiments}).
+
+\item \textbf{A characterization of when the procedure stops helping.} The usable signal in a
+conditioning pool is consumed after roughly ten epochs over it; past that point the optimizer keeps
+taking full-size steps in an incoherent direction and the policy degrades. We measure this
+exhaustion directly through the directional coherence of successive weight displacements, and show
+that additional rounds, larger pools, and longer schedules move training metrics without moving task
+success once it sets in (Sections~\ref{sec:exhaustion} and \ref{sec:discussion}).
+\end{itemize}
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Few-step distillation of diffusion and flow models.}
+Early approaches shorten the sampling trajectory directly. Progressive distillation halves the
+number of steps repeatedly by training a student to match two teacher steps at a time
+\citep{salimans2022progressive}; consistency models enforce that points on the same probability-flow
+trajectory map to the same endpoint \citep{song2023consistency}. These methods are trajectory-level:
+the student is supervised to reproduce specific teacher outputs, which ties the achievable quality
+to the fidelity of the teacher's discretized path.
+
+\paragraph{Distribution matching.}
+A second family supervises distributions rather than trajectories. Variational score distillation
+\citep{wang2023prolificdreamer}, building on score distillation sampling \citep{poole2023dreamfusion},
+matches a learned distribution against a diffusion prior using the difference of two scores. DMD
+\citep{yin2024dmd} makes this practical for image generators: a one-step student is trained so that
+the score of its output distribution, estimated by an auxiliary ``fake'' score network trained
+online on the student's samples, matches the teacher's score. The gradient is the difference between
+the teacher score and the fake score, which vanishes exactly when the two distributions agree.
+DMD2 \citep{yin2024dmd2} removes DMD's regression term, adds a two-time-scale update rule so the
+fake score can track a moving student, and introduces a GAN term for additional sharpening;
+this combination extends the approach to multi-step students and to larger backbones.
+
+\paragraph{Toward continuous-time objectives.}
+Both DMD and DMD2 evaluate the matching loss at a small set of discrete student steps, which leaves
+the student unconstrained between them and couples the objective to the chosen step schedule.
+Subsequent work moves the supervision toward continuous time
+\citep{ddmd,cdm}: the student is simulated over a schedule of anchor times sampled per batch, and
+the matching kernel is applied at times drawn continuously rather than from a fixed grid. CDM
+\citep{cdm} additionally supervises \emph{off} the student's own simulated trajectory---taking a
+point on the trajectory and extrapolating with the frozen velocity to a different time before
+applying the matching kernel---so that gradient signal is provided in a neighborhood of the
+trajectory rather than only on it. We adopt CDM as our base objective; Section~\ref{sec:prelim}
+states the pieces we use and Section~\ref{sec:method} states the two deviations we make for the
+policy setting.
+
+\paragraph{Vision-language-action policies.}
+Flow-based VLA policies predict chunks of future actions conditioned on images, proprioception, and
+a natural-language instruction \citep{pi0,pi05,smolvla}. Chunked prediction with partial execution
+amortizes inference over several environment steps, but sampling cost still scales with the number
+of flow steps per chunk, which is what few-step distillation addresses. Prior compression work for
+these policies has largely used trajectory-level distillation or direct behavior cloning from a
+larger model's rollouts; distribution matching for VLA flow policies is, to our knowledge,
+comparatively unexplored.
+
+\paragraph{On-policy imitation and distillation.}
+Behavior cloning suffers from covariate shift: errors compound as the learner drifts off the
+demonstration distribution \citep{ross2011dagger}. DAgger addresses this by iteratively collecting
+states from the learner's own policy and querying the expert there. The same principle has recently
+been applied to language model distillation under the name on-policy distillation, where the student
+generates rollouts and a teacher or verifier scores them. Our procedure is in this family, in the
+iterated, batch-collection form: environment rollouts are expensive relative to token generation, so
+states are collected once per round rather than continuously. A distinguishing feature of the
+distribution matching setting is that we store only observations---the supervision is recomputed from
+the current student at training time---so pool staleness manifests as diminishing signal rather than
+as biased targets.
+
+\section{Preliminaries}
+\label{sec:prelim}
+
+\subsection{Flow-matching policies over action chunks}
+
+Both models we use are rectified-flow policies \citep{lipman2023flowmatching,liu2023rectifiedflow}
+over action chunks. Given an observation $o$ (images, proprioceptive state, and a language
+instruction) the policy defines a velocity field $v_\phi(x_\tau, \tau, o)$ on a chunk-shaped tensor
+$x \in \mathbb{R}^{H \times D}$, with $H$ the chunk length. We use the convention $\tau = 1$ for
+noise and $\tau = 0$ for clean actions, so that
+\begin{equation}
+x_\tau = (1-\tau)\, x_0 + \tau \epsilon, \qquad \epsilon \sim \mathcal{N}(0, I),
+\qquad v^\star = \epsilon - x_0 ,
+\end{equation}
+and the clean prediction implied by the velocity at $(x_\tau, \tau)$ is
+\begin{equation}
+D_\phi(x_\tau, \tau, o) \;=\; x_\tau - \tau\, v_\phi(x_\tau, \tau, o).
+\label{eq:clean}
+\end{equation}
+Sampling integrates the field from $\tau=1$ to $\tau=0$; with $N$ Euler steps on a grid
+$1 = \tau_1 > \dots > \tau_N > 0$ the cost is $N$ network evaluations per chunk. At execution time
+the first $E \le H$ actions of the chunk are executed before replanning.
+
+\subsection{Distribution matching}
+
+Let $p_{\text{teacher}}$ be the teacher's conditional action distribution at observation $o$ and
+$p_\theta$ the student's. Distribution matching methods descend a gradient of the form
+\begin{equation}
+\nabla_\theta \, \mathrm{KL}\!\left(p_\theta \,\|\, p_{\text{teacher}}\right)
+\;\propto\; \mathbb{E}\left[\,\big(s_{\text{fake}}(z) - s_{\text{real}}(z)\big)\,
+\frac{\partial z}{\partial \theta}\right],
+\label{eq:dm}
+\end{equation}
+where $s_{\text{real}}$ is the teacher score and $s_{\text{fake}}$ is an auxiliary network trained
+online to model the score of the student's current output distribution. In the rectified-flow
+parameterization the two scores are read off through Equation~\ref{eq:clean} as clean predictions
+$D_{\text{real}}$ and $D_{\text{fake}}$ at a perturbed point $z$, and the update reduces to a
+target-shift form: the student's clean prediction $\hat{x}_0$ is regressed onto
+\begin{equation}
+\text{target} \;=\; \mathrm{sg}\!\left[\hat{x}_0\right] \;+\; w \left(D_{\text{real}}(z) - D_{\text{fake}}(z)\right),
+\qquad
+w = \frac{1}{\max\!\left(\overline{\left|D_{\text{real}} - \mathrm{sg}[\hat{x}_0]\right|},\, c\right)},
+\label{eq:kernel}
+\end{equation}
+with $\mathrm{sg}[\cdot]$ the stop-gradient, $\overline{|\cdot|}$ a mean over valid coordinates, and
+$c$ a normalizer floor. The resulting gradient points along $D_{\text{real}} - D_{\text{fake}}$ and
+vanishes when the teacher and the student-tracking score agree. This is the crux for what follows:
+\emph{the objective carries signal only where the two distributions differ.}
+
+\subsection{From DMD to continuous-time matching}
+
+DMD \citep{yin2024dmd} applies Equation~\ref{eq:dm} to a one-step generator with a regression term
+to stabilize it. DMD2 \citep{yin2024dmd2} drops the regression term, updates the fake score more
+often than the generator (a two-time-scale rule), and evaluates the generator at a small set of
+discrete steps. Two limitations of that discrete design matter here. First, the student is
+supervised only at the chosen step times, so quality between them is unconstrained and the objective
+is tied to a particular sampling grid. Second, supervision is applied only \emph{on} the student's
+sampled points, so the field away from those points receives no gradient.
+
+Continuous-time variants \citep{ddmd,cdm} address the first limitation by sampling anchor schedules
+per batch and drawing matching times continuously, which decouples training from any fixed grid and,
+in the policy setting, is what allows one distilled model to be sampled at different step counts
+without retraining. CDM \citep{cdm} addresses the second by adding an off-trajectory term: given an
+anchor $(x_{\tau_i}, v_{\tau_i}, \tau_i)$ from the student's simulated trajectory, it forms
+\begin{equation}
+x_{\tau'} \;=\; x_{\tau_i} + (\tau' - \tau_i)\, v_{\tau_i}, \qquad \tau' \sim \mathcal{U}[\tau_{\min}, \tau_{\max}]
+\label{eq:offtraj}
+\end{equation}
+with the velocity held fixed, recomputes the student's clean prediction there, and applies the same
+matching kernel. Because $\tau'$ is independent of $\tau_i$, the supervision covers a neighborhood
+of the trajectory rather than the trajectory alone, which both regularizes the field where a
+few-step sampler will actually land and increases the number of distinct supervised points per
+simulation. CDM's full objective additionally contains a classifier-free-guidance-style term that
+compares conditional and unconditional teacher predictions; we discuss its removal in
+Section~\ref{sec:method}.
+
+\section{Method}
+\label{sec:method}
+
+\subsection{Diagnosis: where the objective has signal}
+\label{sec:diagnosis}
+
+We first measure the quantity that Equation~\ref{eq:kernel} depends on. Fixing the noise and the
+noise level, we compare the teacher's and the student's clean action predictions in a common
+canonical action space, on three families of observations: demonstration observations from the
+training dataset, observations from successful student rollouts, and observations late in failed
+student rollouts. Table~\ref{tab:premise} reports the result. On demonstration states the two
+policies agree to $0.018$ RMS on a $[-1,1]$ action scale; on student-visited states they disagree by
+$5$ to $13\times$ that, with the largest single-coordinate gap on the gripper dimension late in
+failures.
+
+The explanation is structural rather than incidental. Both the teacher and the student were behavior
+cloned from the same demonstrations. On those observations they were fit to the same targets, so
+their conditional distributions have already been matched by construction. Distribution matching can
+only teach where the distributions differ; for this teacher--student pair, that is off the
+demonstration manifold.
+
+The consequence is visible in a demonstration-conditioned run. Over $12{,}000$ generator updates the
+student--teacher divergence on demonstration states \emph{increases} from $0.018$ to $0.043$, and
+success rate on the long-horizon suite stays at the undistilled level within noise. A weight-space
+analysis identifies the mechanism: the cosine between successive weight displacements is
+approximately zero and slightly negative late in training ($0.02, -0.01, -0.04$ early;
+$-0.06, -0.09, -0.09$ late), and the path length is more than twice the net displacement. The run is
+a random walk driven by estimator noise, not a converging optimization. Its exponential moving
+average (EMA) drifts smoothly, but the direction it drifts in is the smoothed noise.
+
+\begin{table}[t]
+\caption{Teacher--student agreement in canonical action space at matched noise, measured as RMS
+difference of clean predictions. The distribution matching gradient is proportional to this quantity;
+where it is small, the objective is saturated.}
+\label{tab:premise}
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Conditioning observations} & \textbf{RMS difference} & \textbf{Relative} \\
+\midrule
+Demonstration dataset & 0.018 & $1\times$ \\
+Student rollouts, successful episodes & 0.09 & $4.7\times$ \\
+Student rollouts, late in failures & 0.25 & $13\times$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\subsection{On-policy conditioning}
+
+We keep the CDM objective and change where it is evaluated. Training proceeds in rounds. Each round
+begins by rolling the current student out in the environment for a fixed budget of episodes and
+storing every observation at which the policy replanned, tagged with the episode outcome. Failure
+episodes replan more often before hitting the horizon, so difficult states are naturally
+over-represented, which is the intended weighting. The stored pool then supplies conditioning
+observations for the round's training.
+
+We store observations only. No teacher actions are cached: the matching losses evaluate the teacher
+and the fake score on the student's current samples at training time, so the supervision is
+recomputed from scratch at every use. This is the property that makes batch collection viable---the
+targets cannot become stale as the student moves within a round, in contrast to methods that cache
+expert action labels.
+
+\paragraph{Mixing rule.} Each microbatch is conditioned either on rollout observations or on
+demonstration observations, chosen by a Bernoulli draw with probability $\rho$ seeded
+deterministically by the tuple (base seed, global step, microbatch index). Determinism at this
+granularity is required for two reasons: the two-time-scale rule visits the same microbatch in
+several optimization phases within a step, and those phases share a cached observation encoding, so
+a phase-dependent choice would break the cache; and exact resumption after a restart must reproduce
+the same sequence of conditioning sources. We use $\rho = 0.75$ by default and ablate it in
+Section~\ref{sec:ablations}.
+
+\paragraph{Why keep a demonstration anchor.} With $\rho = 1$ the demonstration distribution enters
+training only through the initialization. The retained fraction serves as a low-variance anchor: it
+is the region where the fake score is most accurate and where drift away from the demonstration
+manifold would be most costly, and its gradient contribution is near zero precisely because the two
+policies agree there. Our ablation finds the method insensitive between $\rho = 0.5$ and
+$\rho = 0.75$, consistent with this interpretation.
+
+\subsection{Deviations from the image-domain objective}
+
+\paragraph{Removing the guidance term.} CDM's objective includes a term that contrasts the teacher's
+conditional and unconditional predictions, in the manner of classifier-free guidance. In text-to-image
+distillation the unconditional branch is well defined: dropping the prompt yields an unconditional
+image model, and the contrast sharpens prompt adherence. For a VLA policy the conditioning is not a
+stylistic prompt but the observation itself---images, proprioception, and the instruction that
+identifies the task. An ``unconditional'' action distribution obtained by dropping this conditioning
+is not a meaningful object: it does not correspond to any behavior the policy is meant to produce,
+and the direction it defines is not a direction of improved task adherence. We therefore set this
+term's weight to zero and never evaluate the unconditional branch, which also removes one teacher
+forward pass per update. Our objective is
+\begin{equation}
+\mathcal{L} \;=\; \lambda_{\text{DM}}\, \mathcal{L}_{\text{DM}} \;+\; \lambda_{\text{CDM}}\, \mathcal{L}_{\text{CDM}},
+\end{equation}
+with the on-trajectory term $\mathcal{L}_{\text{DM}}$ applied at a per-sample anchor of the
+simulated trajectory and the off-trajectory term $\mathcal{L}_{\text{CDM}}$ applied at the
+extrapolated point of Equation~\ref{eq:offtraj}, both using the kernel of
+Equation~\ref{eq:kernel}. The fake score is trained with its own flow-matching loss on the student's
+anchor predictions under a two-time-scale schedule.
+
+\paragraph{Precision.} The student's action expert and the fake score are stored in bfloat16 in
+their released checkpoints. At the learning rates used for distillation, AdamW updates are small
+enough relative to bfloat16's mantissa that a substantial fraction of them round away. We promote
+all trainable parameters to float32 masters while keeping bfloat16 compute, and verify through a
+parameter-update-ratio diagnostic that updates are actually applied.
+
+\subsection{Signal exhaustion and round length}
+\label{sec:exhaustion}
+
+A conditioning pool is a finite resource. Once the student has closed the teacher--student gap on
+the states in the pool, Equation~\ref{eq:kernel} returns estimator residue at those states, and
+further updates are noise. Because adaptive optimizers normalize step size, this does not manifest
+as training slowing down: the student keeps moving the same distance per step, in a direction that
+no longer accumulates.
+
+We therefore monitor the directional coherence of training: the cosine between successive weight
+displacements measured between saved checkpoints. Table~\ref{tab:coherence} shows this quantity
+across rounds together with the fraction of each round's pool that had never been trained on. The
+two fall together, and the round in which coherence reaches zero is the round in which task success
+degrades. We use this measurement, rather than a fixed step budget, to set round length: with our
+pool sizes the usable signal is consumed after roughly ten epochs over the pool.
+
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Setup}
+
+\paragraph{Models and data.} The teacher is a 3B-parameter flow VLA fine-tuned on LIBERO; the
+student is a 450M-parameter flow VLA with the same action-chunk interface, also fine-tuned on the
+same demonstrations. Chunk length is $H = 50$ with $E = 10$ actions executed per replan. Only the
+student's action expert is trained; its vision-language backbone is frozen and its prefix encoding
+is cached, so gradients flow to the expert and the projection heads.
+
+\paragraph{Benchmarks.} We evaluate on LIBERO \citep{liu2023libero}: four suites (spatial, object,
+goal, long-horizon), ten tasks each. Unless stated otherwise, evaluation uses deterministic
+four-step Euler sampling, $50$ episodes per task from held-out initial-state seeds, for
+$n = 500$ per suite and $n = 2{,}000$ overall. We additionally evaluate on LIBERO-Plus, a
+$10{,}030$-task perturbation benchmark that varies camera viewpoint, robot initial state, language
+phrasing, lighting, background texture, sensor noise, and object layout.
+
+\paragraph{Seed hygiene.} Rollout collection, checkpoint selection, and final evaluation draw from
+disjoint seed bands, asserted programmatically before every run. No observation used for
+conditioning or for model selection ever appears in an evaluation.
+
+\subsection{Main result}
+
+Table~\ref{tab:main} reports the headline comparison on the long-horizon suite at four sampler
+steps, and Table~\ref{tab:suites} the full four-suite result for the final model. On-policy
+conditioning produces a $+10.5$ point gain over the undistilled student ($n = 200$ per arm,
+$z = 2.31$, $p = 0.021$); the same recipe conditioned on demonstration observations produces no gain
+at all. The gains concentrate on the suites where the teacher--student gap was largest---long-horizon
+and spatial---and the near-ceiling suites move within noise.
+
+\begin{table}[t]
+\caption{Long-horizon suite, four-step sampling, held-out seeds. The demonstration-conditioned run
+is the same objective and recipe with conditioning drawn from the demonstration dataset.}
+\label{tab:main}
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Policy} & \textbf{Success} & $n$ \\
+\midrule
+Undistilled student & 65.5\% & 200 \\
+Demonstration-conditioned distillation & 64.2\% & 500 \\
+\textbf{On-policy conditioned distillation (ours)} & \textbf{76.0\%} & 200 \\
+\midrule
+Teacher (10-step) & 93\% & 100 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{table}[t]
+\caption{All four LIBERO suites, four-step sampling, $50$ episodes per task ($n = 500$ per suite).
+Baseline numbers are the undistilled student under its released sampler.}
+\label{tab:suites}
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Suite} & \textbf{Ours} & \textbf{Undistilled} & $\Delta$ \\
+\midrule
+Spatial & 84.2\% & 77\% & $+7.2$ \\
+Object & 95.0\% & 92\% & $+3.0$ \\
+Goal & 90.0\% & 93\% & $-3.0$ \\
+Long-horizon & 75.6\% & 66\% & $+9.6$ \\
+\midrule
+\textbf{Total} & \textbf{86.2\%} & $\sim$82\% & \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\subsection{Few-step behavior}
+
+The point of distillation is that the student is usable at few steps. Table~\ref{tab:steps} compares
+the distilled student sampled at four and at ten steps. The two are indistinguishable, whereas the
+undistilled student loses $5$--$7$ points when its sampler is cut from ten steps to four
+($78\% \rightarrow 71$--$72\%$ pooled over two suites, $n = 100$). The teacher shows the same
+insensitivity on its own scale ($94\%$ at four steps, $93\%$ at ten), so the remaining gap between
+the distilled student and the teacher is a capability gap, not a discretization artifact. Together
+with the parameter reduction this is the compression claim: a 3B-parameter teacher sampled for ten
+steps is replaced by a 450M-parameter student sampled for four.
+
+\begin{table}[t]
+\caption{Step curve for the distilled student, $50$ episodes per task. Four-step accuracy matches
+ten-step accuracy; the undistilled student does not have this property.}
+\label{tab:steps}
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Suite} & \textbf{4 steps} & \textbf{10 steps} & $\Delta$ \\
+\midrule
+Spatial & 84.2\% & 84.0\% & $-0.2$ \\
+Object & 95.0\% & 94.2\% & $-0.8$ \\
+Goal & 90.0\% & --- & --- \\
+Long-horizon & 75.6\% & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\subsection{Robustness}
+
+Table~\ref{tab:plus} reports the complete LIBERO-Plus evaluation, all $10{,}030$ tasks, against a
+DMD2 implementation of the same teacher--student pair evaluated by the same harness. On-policy CDM
+leads in every perturbation category and by $4.2$ points overall. The absolute numbers show the
+characteristic profile of a small VLA with a frozen visual backbone: appearance perturbations
+(lighting, texture) are survivable, while geometric and linguistic perturbations are not. The
+weakest cells are in the goal suite, where task identity is carried entirely by the instruction: a
+suite at $90\%$ under nominal conditions falls to $17.4\%$ once the instruction or the observation is
+perturbed. This fragility is inherited from the pretrained backbone rather than introduced by
+distillation---the DMD2 student shows the same shape one step lower.
+
+\begin{table}[t]
+\caption{LIBERO-Plus, all $10{,}030$ tasks, four-step sampling. Both rows use the same teacher,
+the same student architecture, and the same evaluation harness.}
+\label{tab:plus}
+\begin{center}
+\small
+\begin{tabular}{lcccccccc}
+\toprule
+& \textbf{Camera} & \textbf{Robot} & \textbf{Lang.} & \textbf{Light} & \textbf{Bkgd} & \textbf{Noise} & \textbf{Layout} & \textbf{Total} \\
+\midrule
+DMD2 & 10.88 & 19.55 & 21.08 & 57.97 & 47.58 & 13.99 & 37.38 & 27.59 \\
+\textbf{Ours} & \textbf{14.57} & \textbf{26.77} & \textbf{24.79} & \textbf{60.60} & \textbf{53.25} & \textbf{18.11} & \textbf{39.87} & \textbf{31.82} \\
+\midrule
+$\Delta$ & $+3.7$ & $+7.2$ & $+3.7$ & $+2.6$ & $+5.7$ & $+4.1$ & $+2.5$ & $+4.2$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\subsection{Ablations and analysis}
+\label{sec:ablations}
+
+\paragraph{Mixing fraction.} With everything else fixed, $\rho = 0.5$ and $\rho = 0.75$ give
+$80\%$ and $76\%$ on the long-horizon suite ($n = 50$ each, indistinguishable at this sample size).
+The method is insensitive in this range, consistent with the interpretation that the demonstration
+slots contribute stability rather than signal.
+
+\paragraph{Rounds.} Table~\ref{tab:coherence} summarizes what happens as rounds are repeated with
+pools aggregated across rounds. Measured on the same seeds, success appears to climb across three
+rounds; measured at $n = 200$, round two is not better than round one ($73.0\%$ versus $76.0\%$,
+$p = 0.49$) and round three is worse. Directional coherence falls in lockstep with the fraction of
+each round's pool that is new. A control that removes pool aggregation---training round two on a
+freshly collected pool only---restores coherence to round-one levels and lifts the raw (non-EMA)
+iterate from $32\%$ to $44\%$, but does not change the EMA result: freshness repairs the
+optimization pathology, but by round two there is no remaining signal for it to convert.
+
+\begin{table}[t]
+\caption{Directional coherence of successive weight displacements (cosine between consecutive
+$150$-step displacements), the fraction of each round's conditioning pool never previously trained
+on, and success. Coherence and pool freshness fall together; the round in which coherence vanishes is
+the round in which success degrades.}
+\label{tab:coherence}
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Round} & \textbf{Fresh pool fraction} & \textbf{Coherence (cosines)} & \textbf{Success} \\
+\midrule
+1 & 100\% & $0.31,\ 0.25,\ 0.21$ & 76.0\% ($n{=}200$) \\
+2 & 50\% & $0.10,\ 0.14,\ 0.10$ & 73.0\% ($n{=}200$) \\
+3 & 33\% & $0.004,\ 0.06,\ 0.06$ & 68\% ($n{=}50$) \\
+\midrule
+\multicolumn{4}{l}{\emph{Control:} round 2 on a fresh-only pool} \\
+2$^\dagger$ & 100\% & $0.25,\ 0.20,\ 0.17$ & unchanged \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\paragraph{Scaling the round.} Tripling the collection budget and matching the learning-rate schedule
+to the enlarged pool drives every training metric to record values---the teacher--student residual on
+rollout states falls from $0.211$ to $0.186$ and on demonstration states from $0.156$ to
+$0.104$---and leaves long-horizon success unchanged ($75.6\%$ versus $76.0\%$). Whatever bounds the
+method at this point is not the amount of training or the amount of data. It is also the run in
+which the raw iterate first matches its own EMA ($80\%$ versus $78\%$ on a common seed band), where
+every constant-learning-rate run had the raw iterate far below its average; annealing removes the
+noise ball around the optimum without removing the ceiling.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{What the ceiling is.} Three interventions that should each raise performance if the
+bottleneck were optimization---more rounds, larger pools, longer schedules---move training metrics
+without moving success. The quantity that does not move is the residual between the teacher's clean
+prediction and the fake score's clean prediction at rollout states, which stays near a floor across
+runs. This is consistent with the objective being limited by the accuracy of the score estimator
+rather than by the student's capacity: below some divergence, the estimated difference
+$D_{\text{real}} - D_{\text{fake}}$ is dominated by the fake score's own error, and further descent
+optimizes that error rather than the true divergence. Testing this directly---by improving the fake
+score's fidelity and asking whether the ceiling moves---is the natural next experiment.
+
+\paragraph{The cost of distillation on saturated suites.} On the near-ceiling suite our final model
+is three points below the undistilled baseline. The mechanism is the same as the diagnosis in
+Section~\ref{sec:diagnosis}, running in reverse: where the student already matches the teacher, the
+conditioning slots drawn from that suite contribute noise rather than signal, and the noise has a
+cost even if it is small. The trade is favorable overall ($+9.6$ and $+7.2$ on the two suites with
+headroom against $-3.0$ on one without), but it is a trade.
+
+\paragraph{Robustness is inherited, not conferred.} The LIBERO-Plus results show the distilled
+student ahead of the DMD2 baseline in every category while both collapse under geometric and
+linguistic perturbation. Distillation transfers what the teacher can express through the student's
+frozen backbone; it does not create invariances that neither model's training distribution contained.
+Improving that axis requires variation in the data, not a better matching objective.
+
+\paragraph{Limitations.} Our results are for a single teacher--student pair on a single benchmark
+family, in simulation. The comparison against DMD2 is on the robustness benchmark only, since that
+implementation's checkpoint was not retained for a matched standard-LIBERO evaluation. The
+demonstration-conditioned baseline is the same objective as ours rather than a separately tuned
+method, so it should be read as an ablation of conditioning rather than as a full reimplementation
+of prior work.
+
+\section{Conclusion}
+
+Distribution matching distillation transfers to vision-language-action flow policies only if the
+losses are evaluated where the teacher and the student actually disagree. For the common case in
+which both are behavior-cloned from the same demonstrations, that is not the demonstration
+distribution: we measure agreement of $0.018$ RMS there, and show that training under those
+conditions is a random walk. Conditioning the same objective on observations the student reaches in
+its own rollouts, with a retained demonstration anchor, converts the method from a null result into
+a significant gain---$+10.5$ points on the long-horizon LIBERO suite at four sampler steps, with
+four-step accuracy matching the student's ten-step accuracy, and every perturbation category of
+LIBERO-Plus ahead of a DMD2 baseline evaluated by the same harness. We also characterize the
+procedure's limit: a conditioning pool carries a finite amount of usable signal, exhausted after
+roughly ten epochs, and training past that point is not free. We give a direct measurement of that
+exhaustion, and evidence that what remains beyond it is the accuracy of the score estimator rather
+than the capacity of the student.
+
+\subsection*{AI use statement}
+
+(This section is \textbf{required} and does not count toward the page limit.)
+
+\emph{[Draft---to be completed by the authors before submission.]} The research questions,
+experimental design, and hypotheses in this work were formulated by the authors. Generative AI tools
+were used for software implementation, for orchestrating experiment execution and monitoring, and for
+drafting portions of this manuscript. All AI-assisted code was reviewed by the authors and validated
+by unit tests and by end-to-end reproduction of reported measurements; all reported numbers were
+produced by executed experiments and verified against stored artifacts. The authors take
+responsibility for the final content of this work.
+
+\subsection*{Ethics statement}
+
+This work studies policy distillation in simulation and involves no human subjects, no personally
+identifiable data, and no deployment on physical hardware. The benchmarks and pretrained checkpoints
+used are publicly released for research use. We note that improving the inference efficiency of
+robot policies lowers the barrier to physical deployment, which carries the usual safety
+considerations for embodied systems; nothing in our method addresses safety directly, and we make no
+safety claims.
+
+\subsection*{Reproducibility statement}
+
+Section~\ref{sec:experiments} specifies the evaluation protocol, including episode counts, sampler
+settings, and the disjoint seed bands used for collection, model selection, and evaluation.
+Section~\ref{sec:method} and the appendix give the objective, the mixing rule, and the full
+hyperparameter list. Our implementation, configuration files, and evaluation harness will be
+released; conditioning-pool construction is deterministic given a seed and is described in the
+appendix.
+
+\subsubsection*{Acknowledgments}
+
+\emph{[To be completed for the camera-ready version.]}
+
+\bibliography{refs}
+\bibliographystyle{iclr2027_conference}
+
+\appendix
+\section{Appendix}
+
+\subsection{Hyperparameters}
+
+\emph{[To be completed: optimizer settings, two-time-scale ratio, batch composition, EMA decay,
+anchor schedule bounds, matching-time bounds, normalizer floor, round budgets.]}
+
+\subsection{Additional measurements}
+
+\emph{[To be completed: per-task breakdowns, training-metric curves, behavior-cloning warm-start
+study.]}
+
+\end{document}

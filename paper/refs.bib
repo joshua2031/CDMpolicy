@@ -1,0 +1,171 @@
+% =====================================================================
+% NOTE ON CITATION ACCURACY
+%
+% Entries marked [VERIFIED-FROM-MEMORY] are well-known works whose
+% metadata is recalled from training data. Please spot-check volume /
+% page / arXiv numbers against the originals before submission.
+%
+% Entries marked [NEEDS VERIFICATION] could NOT be checked. Do not
+% submit with these as-is: confirm the title, authors, venue and
+% identifier, or remove the citation.
+% =====================================================================
+
+% ---------- Few-step distillation of diffusion / flow models ----------
+
+% [VERIFIED-FROM-MEMORY]
+@inproceedings{salimans2022progressive,
+  title     = {Progressive Distillation for Fast Sampling of Diffusion Models},
+  author    = {Salimans, Tim and Ho, Jonathan},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2022}
+}
+
+% [VERIFIED-FROM-MEMORY]
+@inproceedings{song2023consistency,
+  title     = {Consistency Models},
+  author    = {Song, Yang and Dhariwal, Prafulla and Chen, Mark and Sutskever, Ilya},
+  booktitle = {International Conference on Machine Learning (ICML)},
+  year      = {2023}
+}
+
+% [VERIFIED-FROM-MEMORY] CVPR 2024; arXiv:2311.18828
+@inproceedings{yin2024dmd,
+  title     = {One-step Diffusion with Distribution Matching Distillation},
+  author    = {Yin, Tianwei and Gharbi, Micha{\"e}l and Zhang, Richard and Shechtman, Eli
+               and Durand, Fr{\'e}do and Freeman, William T. and Park, Taesung},
+  booktitle = {IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  year      = {2024}
+}
+
+% [VERIFIED-FROM-MEMORY] NeurIPS 2024; arXiv:2405.14867
+@inproceedings{yin2024dmd2,
+  title     = {Improved Distribution Matching Distillation for Fast Image Synthesis},
+  author    = {Yin, Tianwei and Gharbi, Micha{\"e}l and Park, Taesung and Zhang, Richard
+               and Shechtman, Eli and Durand, Fr{\'e}do and Freeman, William T.},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2024}
+}
+
+% [NEEDS VERIFICATION] -- "d-DMD" as referred to in the draft. Confirm the
+% exact title, authors, venue and identifier, or drop this citation and the
+% sentence that uses it in Section 2 / Section 3.3.
+@misc{ddmd,
+  title  = {TODO: verify title (referred to as d-DMD)},
+  author = {TODO},
+  year   = {TODO},
+  note   = {Citation not verified; confirm before submission}
+}
+
+% [NEEDS VERIFICATION] -- CDM, the base objective of this work. The project
+% notes list arXiv:2605.06376; confirm the title and author list.
+@misc{cdm,
+  title         = {TODO: verify title (Continuous-time Distribution Matching, CDM)},
+  author        = {TODO},
+  year          = {TODO},
+  eprint        = {2605.06376},
+  archivePrefix = {arXiv},
+  note          = {Citation not verified; confirm before submission}
+}
+
+% ---------- Score-based objectives that DMD builds on ----------
+
+% [VERIFIED-FROM-MEMORY] ICLR 2023; arXiv:2209.14988
+@inproceedings{poole2023dreamfusion,
+  title     = {DreamFusion: Text-to-3D using 2D Diffusion},
+  author    = {Poole, Ben and Jain, Ajay and Barron, Jonathan T. and Mildenhall, Ben},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2023}
+}
+
+% [VERIFIED-FROM-MEMORY] NeurIPS 2023; arXiv:2305.16213
+@inproceedings{wang2023prolificdreamer,
+  title     = {ProlificDreamer: High-Fidelity and Diverse Text-to-3D Generation with
+               Variational Score Distillation},
+  author    = {Wang, Zhengyi and Lu, Cheng and Wang, Yikai and Bao, Fan and Li, Chongxuan
+               and Su, Hang and Zhu, Jun},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2023}
+}
+
+% ---------- Flow matching ----------
+
+% [VERIFIED-FROM-MEMORY] ICLR 2023; arXiv:2210.02747
+@inproceedings{lipman2023flowmatching,
+  title     = {Flow Matching for Generative Modeling},
+  author    = {Lipman, Yaron and Chen, Ricky T. Q. and Ben-Hamu, Heli and Nickel, Maximilian
+               and Le, Matt},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2023}
+}
+
+% [VERIFIED-FROM-MEMORY] ICLR 2023; arXiv:2209.03003
+@inproceedings{liu2023rectifiedflow,
+  title     = {Flow Straight and Fast: Learning to Generate and Transfer Data with
+               Rectified Flow},
+  author    = {Liu, Xingchao and Gong, Chengyue and Liu, Qiang},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2023}
+}
+
+% ---------- Imitation learning / on-policy correction ----------
+
+% [VERIFIED-FROM-MEMORY] AISTATS 2011; arXiv:1011.0686
+@inproceedings{ross2011dagger,
+  title     = {A Reduction of Imitation Learning and Structured Prediction to No-Regret
+               Online Learning},
+  author    = {Ross, St{\'e}phane and Gordon, Geoffrey J. and Bagnell, J. Andrew},
+  booktitle = {International Conference on Artificial Intelligence and Statistics (AISTATS)},
+  year      = {2011}
+}
+
+% ---------- Benchmarks and VLA policies ----------
+
+% [VERIFIED-FROM-MEMORY] NeurIPS 2023 Datasets & Benchmarks; arXiv:2306.03310
+@inproceedings{liu2023libero,
+  title     = {LIBERO: Benchmarking Knowledge Transfer for Lifelong Robot Learning},
+  author    = {Liu, Bo and Zhu, Yifeng and Gao, Chongkai and Feng, Yihao and Liu, Qiang
+               and Zhu, Yuke and Stone, Peter},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)
+               Datasets and Benchmarks Track},
+  year      = {2023}
+}
+
+% [NEEDS VERIFICATION] Confirm author list and identifier.
+@misc{pi0,
+  title  = {TODO: verify ($\pi_0$ flow VLA)},
+  author = {TODO},
+  year   = {TODO},
+  note   = {Citation not verified; confirm before submission}
+}
+
+% [NEEDS VERIFICATION] Teacher model of this work. Confirm title/authors/identifier.
+@misc{pi05,
+  title  = {TODO: verify ($\pi_{0.5}$, teacher model)},
+  author = {TODO},
+  year   = {TODO},
+  note   = {Citation not verified; confirm before submission}
+}
+
+% [NEEDS VERIFICATION] Student model of this work. Confirm title/authors/identifier.
+@misc{smolvla,
+  title  = {TODO: verify (SmolVLA, student model)},
+  author = {TODO},
+  year   = {TODO},
+  note   = {Citation not verified; confirm before submission}
+}
+
+% [NEEDS VERIFICATION] LIBERO-Plus robustness benchmark used in Section 5.4.
+@misc{liberoplus,
+  title  = {TODO: verify (LIBERO-Plus perturbation benchmark)},
+  author = {TODO},
+  year   = {TODO},
+  note   = {Citation not verified; confirm before submission}
+}
+
+% [VERIFIED-FROM-MEMORY] Referenced by the ICLR template's notation section.
+@book{goodfellow2016deep,
+  title     = {Deep Learning},
+  author    = {Goodfellow, Ian and Bengio, Yoshua and Courville, Aaron},
+  publisher = {MIT Press},
+  year      = {2016}
+}
