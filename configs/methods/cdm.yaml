@@ -1,0 +1,68 @@
+method: cdm
+classification: CDM (arXiv 2605.06376) few-step distillation of PI0.5 into SmolVLA on LIBERO; DM + CDM only (no CA, no GAN, no SFT)
+backend: {lerobot_version: "0.6.1", expected_source_hashes: null, local_files_only: false}
+models:
+  student: {id: lerobot/smolvla_libero, revision: 31d453f7edd78c839a8bbc39744a292686daf0de, processor_revision: 31d453f7edd78c839a8bbc39744a292686daf0de}
+  teacher: {id: lerobot/pi05_libero_finetuned, revision: 8e174154ef5f6c60a8da12ae99c303d8963138c1, processor_revision: 8e174154ef5f6c60a8da12ae99c303d8963138c1}
+dataset:
+  id: lerobot/libero
+  revision: a1aaacb7f6cd6ee5fb43120f673cebb0cfea7dd4
+  cache: .cache/lerobot
+  manifest: artifacts/data/libero_expert/episode_manifest.json
+  validation_fraction: 0.1
+  test_fraction: 0.1
+  split_seed: 17
+  download_videos: true
+  video_backend: pyav
+horizons: {prediction: 50, execution: 10}
+training:
+  seed: 7
+  device: cuda:0
+  batch_size: 16
+  num_workers: 4
+  mixed_precision: bf16
+  gradient_accumulation: 2
+  gradient_clip_norm: 1.0
+  weight_decay: 1.0e-4
+  betas: [0.9, 0.999]
+  epsilon: 1.0e-8
+  warmup_steps: 100
+  lr_schedule: constant
+  minimum_lr_scale: 0.05
+  max_steps: 12000
+  validation_interval: 50
+  validation_batches: 8
+  checkpoint_interval: 2000
+  inference_checkpoint_interval: 500
+  diagnostics_interval: 10
+cdm:
+  student_fine_tuning: expert_only
+  fake_score_variant: pi05_clone
+  fake_score_master_dtype: float32
+  fake_updates_per_generator: 2
+  generator_learning_rate: 1.0e-5
+  fake_score_learning_rate: 5.0e-6
+  teacher_device: cuda:1
+  teacher_dtype: bfloat16
+  fake_score_device: cuda:1
+  # N ~ U{1, max_steps}; anchors t_1 = 1 > t_2 > ... > t_N with inner anchors i.i.d. U(inner_min, inner_max)
+  schedule: {kind: dynamic, max_steps: 10, inner_minimum_time: 0.25, inner_maximum_time: 0.95, time_shift_gamma: 1.0}
+  # tau (DM), tau_hat (CDM), t' (off-trajectory anchor), and tau_psi (fake score) ~ U(minimum_time, maximum_time)
+  time_sampling: {minimum_time: 0.02, maximum_time: 0.98}
+  losses: {dm_weight: 1.0, cdm_weight: 1.0, normalizer_floor: 0.1, normalizer_epsilon: 1.0e-8}
+  ema: {enabled: true, decay: 0.999}
+  inference: {num_steps: 4}
+  # The trainer replays one microbatch list through ("fake", "fake", "generator"), so each frozen
+  # prefix is otherwise encoded three times. Caching one condition per microbatch cuts SmolVLA and
+  # PI0.5 prefix forwards from 12 to 4 per global step at the cost of holding 4 conditions resident.
+  condition_cache: {enabled: true, maximum_entries: 8}
+  # pi05_libero_finetuned declares observation.images.empty_camera_0, an all -1 image with an
+  # all-zero attention mask that SigLIP still encodes. Dropping it is numerically neutral: prefix
+  # positions come from cumsum(prefix_pad_masks) and the suffix offset from sum(prefix_pad_masks).
+  drop_empty_cameras: true
+  resource_estimate:
+    classification: frozen PI0.5 prefix/teacher suffix plus trainable PI0.5-clone suffix (FP32 masters) on cuda:1; SmolVLA expert_only student with FP32 masters and EMA on cuda:0; no fallback
+    expected_vram: "cuda:0 >=24 GiB student (FP32 expert) + EMA + cached SmolVLA prefixes; cuda:1 >=24 GiB teacher + FP32 fake suffix + AdamW + cached PI0.5 prefixes (set fake_score_master_dtype bfloat16 to save ~5.5 GiB; set condition_cache.enabled false to free the cached prefixes)"
+preflight:
+  minimum_total_memory_gib: {cuda:0: 23.5, cuda:1: 23.5}
+output: {directory: artifacts/training/cdm}

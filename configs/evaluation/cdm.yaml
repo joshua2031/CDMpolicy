@@ -1,0 +1,20 @@
+method: evaluate_libero
+classification: trained CDM student all-40-task paired-seed LIBERO evaluation
+backend: {lerobot_version: "0.6.1", expected_source_hashes: null, local_files_only: false}
+models:
+  student: {id: lerobot/smolvla_libero, revision: 31d453f7edd78c839a8bbc39744a292686daf0de, processor_revision: 31d453f7edd78c839a8bbc39744a292686daf0de}
+  teacher: {id: lerobot/pi05_libero_finetuned, revision: 8e174154ef5f6c60a8da12ae99c303d8963138c1, processor_revision: 8e174154ef5f6c60a8da12ae99c303d8963138c1}
+dataset: {id: lerobot/libero, revision: a1aaacb7f6cd6ee5fb43120f673cebb0cfea7dd4, cache: .cache/lerobot, manifest: artifacts/data/libero_expert/episode_manifest.json, validation_fraction: 0.1, test_fraction: 0.1, split_seed: 17, download_videos: true, video_backend: pyav}
+horizons: {prediction: 50, execution: 10}
+policy: {method: cdm, device: cuda:0, checkpoint: artifacts/training/cdm/inference_checkpoints/final.pt, checkpoint_sha256: auto, weights: ema}
+evaluation:
+  fps: 20
+  benchmark:
+    - {suite: libero_spatial, task_ids: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]}
+    - {suite: libero_object, task_ids: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]}
+    - {suite: libero_goal, task_ids: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]}
+    - {suite: libero_10, task_ids: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]}
+  reset_seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  suite_max_episode_steps: {libero_spatial: 280, libero_object: 280, libero_goal: 300, libero_10: 520}
+  synchronize_cuda: true
+output: {directory: artifacts/evaluation/cdm}

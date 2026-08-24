@@ -1,0 +1,71 @@
+method: cdm
+classification: ablation of the 12,000-step CDM run's gradient variance; doubles the generator's samples per update (16x4=64) and raises the fake-score TTUR to 5:1 to test whether residual_mean's 0.10 plateau is the objective's optimum or a noise floor
+backend: {lerobot_version: "0.6.1", expected_source_hashes: null, local_files_only: false}
+models:
+  student: {id: lerobot/smolvla_libero, revision: 31d453f7edd78c839a8bbc39744a292686daf0de, processor_revision: 31d453f7edd78c839a8bbc39744a292686daf0de}
+  teacher: {id: lerobot/pi05_libero_finetuned, revision: 8e174154ef5f6c60a8da12ae99c303d8963138c1, processor_revision: 8e174154ef5f6c60a8da12ae99c303d8963138c1}
+dataset: {id: lerobot/libero, revision: a1aaacb7f6cd6ee5fb43120f673cebb0cfea7dd4, cache: .cache/lerobot, manifest: artifacts/data/libero_expert/episode_manifest.json, validation_fraction: 0.1, test_fraction: 0.1, split_seed: 17, download_videos: true, video_backend: pyav}
+horizons: {prediction: 50, execution: 10}
+training:
+  seed: 7
+  device: cuda:0
+  # 16 x 4 = 64 samples per generator update, twice the 12,000-step run's 32. Reached through
+  # accumulation rather than batch_size because the gradient is identical either way while the VRAM
+  # is not: batch 32 measured 23.10 GiB reserved of 23.57 on cuda:1, half a gibibyte of margin for a
+  # six-hour run, against 21.07 GiB here. Four microbatches also draw four anchor schedules per step
+  # instead of two, which lowers the variance of N as well.
+  batch_size: 16
+  gradient_accumulation: 4
+  num_workers: 4
+  mixed_precision: bf16
+  gradient_clip_norm: 1.0
+  weight_decay: 1.0e-4
+  betas: [0.9, 0.999]
+  epsilon: 1.0e-8
+  warmup_steps: 100
+  lr_schedule: constant
+  minimum_lr_scale: 0.05
+  # A ceiling, not a target, and matched to the previous run so the two are directly comparable if
+  # this one is ever taken the whole way. Resume compares the entire resolved configuration, so
+  # raising max_steps afterwards is rejected as a changed run; the only workable direction is to set
+  # it high and stop early. That costs nothing: max_steps reaches exactly three places -- the
+  # scheduler's total, which lr_schedule "constant" ignores (the factor is 1.0 after warmup
+  # regardless), the while-loop bound, and a positivity check. Plan on stopping near 1,500, which is
+  # 96,000 generator samples against the 24,000 at which the 12,000-step run had already settled,
+  # and 1,500 updates against the 750 that carried all of its progress.
+  max_steps: 12000
+  validation_interval: 25
+  validation_batches: 8
+  # Full checkpoints are 8 GB each and exist only to resume; a pruner keeps the last two.
+  checkpoint_interval: 500
+  inference_checkpoint_interval: 200
+  diagnostics_interval: 10
+cdm:
+  student_fine_tuning: expert_only
+  fake_score_variant: pi05_clone
+  fake_score_master_dtype: float32
+  # DMD2's ratio, not CDM's 2. real_fake_l1 sat at 0.057 against a residual of 0.10 for the whole
+  # 12,000-step run: the distribution-matching signal was 57% of the gap it was meant to close and
+  # still moved nothing, which points at the quality of D_fake rather than its magnitude. A better
+  # fitted fake score is the direct lever on that.
+  fake_updates_per_generator: 5
+  generator_learning_rate: 1.0e-5
+  fake_score_learning_rate: 5.0e-6
+  teacher_device: cuda:1
+  teacher_dtype: bfloat16
+  fake_score_device: cuda:1
+  schedule: {kind: dynamic, max_steps: 10, inner_minimum_time: 0.25, inner_maximum_time: 0.95, time_shift_gamma: 1.0}
+  time_sampling: {minimum_time: 0.02, maximum_time: 0.98}
+  losses: {dm_weight: 1.0, cdm_weight: 1.0, normalizer_floor: 0.1, normalizer_epsilon: 1.0e-8}
+  # Left at 0.999 deliberately. The warmup min((1+s)/(10+s), decay) caps the effective decay at
+  # 0.991 by step 1,000, so any nominal value at or above 0.99 behaves identically over this run;
+  # changing it would only break comparability with the 12,000-step checkpoints.
+  ema: {enabled: true, decay: 0.999}
+  inference: {num_steps: 4}
+  condition_cache: {enabled: true, maximum_entries: 8}
+  drop_empty_cameras: true
+  resource_estimate:
+    classification: "ablation run; same device split as the 12,000-step run"
+    expected_vram: "cuda:0 >=8 GiB student (FP32 expert) + EMA + cached SmolVLA prefixes; cuda:1 >=22 GiB teacher + FP32 fake suffix + AdamW + cached PI0.5 prefixes (measured 20.85 GiB peak at batch 16)"
+preflight: {minimum_total_memory_gib: {cuda:0: 23.5, cuda:1: 23.5}}
+output: {directory: artifacts/training/cdm_low_variance}

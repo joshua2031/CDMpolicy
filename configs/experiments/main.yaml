@@ -1,0 +1,16 @@
+method: compare_libero
+classification: paired main comparison across real policy evaluations
+inputs:
+  pi05_official: artifacts/evaluation/pi05_official/evaluation.json
+  smolvla_official10: artifacts/evaluation/smolvla_official10/evaluation.json
+  smolvla_4step_ablation: artifacts/evaluation/smolvla_4step_ablation/evaluation.json
+  smolvla_1step_ablation: artifacts/evaluation/smolvla_1step_ablation/evaluation.json
+  cdm_4step: artifacts/evaluation/cdm/evaluation.json
+  cdm_1step: artifacts/evaluation/cdm_1step/evaluation.json
+statistics:
+  pairing_keys: [suite, task_id, reset_seed]
+  bootstrap_resamples: 20000
+  confidence: 0.95
+  seed: 20260804
+output:
+  directory: artifacts/experiments/main_comparison

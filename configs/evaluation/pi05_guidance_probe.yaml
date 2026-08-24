@@ -1,0 +1,27 @@
+method: evaluate_libero
+classification: language-CFG guidance experiment on the frozen PI0.5 teacher (libero_goal probe)
+backend: {lerobot_version: "0.6.1", expected_source_hashes: null, local_files_only: false}
+models:
+  student: {id: lerobot/smolvla_libero, revision: 31d453f7edd78c839a8bbc39744a292686daf0de, processor_revision: 31d453f7edd78c839a8bbc39744a292686daf0de}
+  teacher: {id: lerobot/pi05_libero_finetuned, revision: 8e174154ef5f6c60a8da12ae99c303d8963138c1, processor_revision: 8e174154ef5f6c60a8da12ae99c303d8963138c1}
+dataset: {id: lerobot/libero, revision: a1aaacb7f6cd6ee5fb43120f673cebb0cfea7dd4, cache: .cache/lerobot, manifest: artifacts/data/libero_expert/episode_manifest.json, validation_fraction: 0.1, test_fraction: 0.1, split_seed: 17, download_videos: true, video_backend: pyav}
+horizons: {prediction: 50, execution: 10}
+# libero_goal is the language-differentiated suite: one scene, ten instructions. If the language-CFG
+# axis carries a quality signal anywhere, it is here. Sweep the scale from the CLI:
+#   bash scripts/evaluate/evaluate_policy.sh --config configs/evaluation/pi05_guidance_probe.yaml \
+#     --guidance-scale 2.0 --output artifacts/evaluation/pi05_guidance_a20
+# scale 1.0 (the default below) is exactly the plain conditional teacher.
+policy:
+  method: pi05
+  device: cuda:0
+  num_steps: 10
+  guidance_scale: 1.0
+  classification: language-CFG guidance experiment (v = v_uncond + scale * (v_cond - v_uncond))
+evaluation:
+  fps: 20
+  benchmark:
+    - {suite: libero_goal, task_ids: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]}
+  reset_seeds: [0, 1, 2]
+  suite_max_episode_steps: {libero_spatial: 280, libero_object: 280, libero_goal: 300, libero_10: 520}
+  synchronize_cuda: true
+output: {directory: artifacts/evaluation/pi05_guidance_probe}
